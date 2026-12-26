@@ -36,7 +36,7 @@
   <div class="console-shell">
     <aside class="console-sidebar" id="workspace-navigation">
       {% set session_suffix = '?session_id=' ~ active_session.id if active_session else '' %}
-      {% set system_nav_active = active_nav in ['skills', 'mcp', 'agents', 'sessions', 'status', 'models', 'env'] %}
+      {% set system_nav_active = active_nav in ['skills', 'mcp', 'agents', 'sessions', 'status', 'models', 'env', 'fleet'] %}
       <div>
         <div class="console-sidebar-head">
           <a href="{{ app_path('/console/chat') }}{{ session_suffix }}" class="console-brand">
@@ -112,7 +112,8 @@
               <a href="{{ app_path('/console/skills') }}" class="console-nav-item {% if active_nav == 'skills' %}is-active{% endif %}" title="{{ ui_texts.nav_skills }}"><span class="console-nav-icon">15</span><span>{{ ui_texts.nav_skills }}</span></a>
               <a href="{{ app_path('/console/mcp') }}" class="console-nav-item {% if active_nav == 'mcp' %}is-active{% endif %}" title="{{ ui_texts.nav_mcp }}"><span class="console-nav-icon">16</span><span>{{ ui_texts.nav_mcp }}</span></a>
               <a href="{{ app_path('/console/agents') }}" class="console-nav-item {% if active_nav == 'agents' %}is-active{% endif %}" title="{{ ui_texts.nav_agents }}"><span class="console-nav-icon">17</span><span>{{ ui_texts.nav_agents }}</span></a>
-              <a href="{{ app_path('/console/env') }}" class="console-nav-item {% if active_nav == 'env' %}is-active{% endif %}" title="{{ ui_texts.nav_environment }}"><span class="console-nav-icon">18</span><span>{{ ui_texts.nav_environment }}</span></a>
+              <a href="{{ app_path('/console/fleet') }}" class="console-nav-item {% if active_nav == 'fleet' %}is-active{% endif %}" title="{{ ui_text('舰长舰队', 'Captain Fleet') }}"><span class="console-nav-icon">18</span><span>{{ ui_text('舰长舰队', 'Captain Fleet') }}</span></a>
+              <a href="{{ app_path('/console/env') }}" class="console-nav-item {% if active_nav == 'env' %}is-active{% endif %}" title="{{ ui_texts.nav_environment }}"><span class="console-nav-icon">19</span><span>{{ ui_texts.nav_environment }}</span></a>
             </div>
           </div>
         </details>
@@ -123,7 +124,7 @@
           <span class="console-runtime-dot"></span>
           <span>{{ ui_texts.runtime_running }}</span>
         </div>
-        <div class="console-runtime-meta">{{ ui_texts.runtime_mode }}={{ status_summary.agent_mode if status_summary else 'claw' }} | {{ ui_texts.runtime_max_steps }}={{ status_summary.claw_max_steps if status_summary else '-' }}</div>
+        <div class="console-runtime-meta">NovelClaw {{ runtime_contract.version if runtime_contract else '' }} · {{ ui_texts.runtime_mode }}={{ status_summary.agent_mode if status_summary else 'claw' }} | {{ ui_texts.runtime_max_steps }}={{ status_summary.claw_max_steps if status_summary else '-' }}</div>
         <div class="console-lang-switch">
           <form method="post" action="{{ app_path('/ui-language') }}">
             <input type="hidden" name="lang" value="zh">

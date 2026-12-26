@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -70,7 +71,15 @@ MEMORY_COUNT_KEYS = (
     "fact_cards",
 )
 
-app = FastAPI(title=settings.app_name)
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    """Run database setup and stale-job recovery once per app lifespan."""
+
+    startup()
+    yield
+
+
+app = FastAPI(title=settings.app_name, lifespan=lifespan)
 app.add_middleware(
     SessionMiddleware,
     secret_key=SESSION_SECRET,
@@ -99,7 +108,6 @@ SHARED_PORTAL_PATHS = {
 }
 
 
-@app.on_event("startup")
 def startup() -> None:
     Base.metadata.create_all(bind=engine)
     # Detached job launchers send periodic heartbeats while work is active.

@@ -36,6 +36,19 @@ def _cancel_flag_path(run_id: str) -> Path:
     return RUNS_DIR / run_id / "cancel.flag"
 
 
+def _captain_route_path(job_id: int) -> Path:
+    return RUNS_DIR / "captain_fleet" / "jobs" / f"{int(job_id)}.json"
+
+
+def _load_captain_job_route(job_id: int) -> dict:
+    path = _captain_route_path(job_id)
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, OSError, ValueError, TypeError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
 def _is_cancel_requested(run_id: str) -> bool:
     try:
         return _cancel_flag_path(run_id).exists()
@@ -289,6 +302,7 @@ def _run_worker_subprocess(
     source_language: Optional[str] = None,
     translation_mode: Optional[str] = None,
     enabled_capabilities: Optional[set[str]] = None,
+    captain_route: Optional[dict] = None,
     is_running_check: Optional[Callable[[], bool]] = None,
 ) -> dict:
     worker_out = RUNS_DIR / run_id / "worker_result.json"
@@ -322,6 +336,22 @@ def _run_worker_subprocess(
         )
     )
     env["RUN_ID"] = run_id
+    if isinstance(captain_route, dict) and captain_route:
+        env["CAPTAIN_TIER"] = str(captain_route.get("tier") or "builder")
+        env["CAPTAIN_LEVEL"] = str(captain_route.get("level") or "standard")
+        env["CAPTAIN_PROFILE"] = str(captain_route.get("profile") or "")
+        env["CAPTAIN_FAST"] = "1" if bool(captain_route.get("fast")) else "0"
+        env["FAST_MODE"] = env["CAPTAIN_FAST"]
+        effort = {"fast": "low", "standard": "medium", "deep": "high", "expert": "high"}.get(
+            env["CAPTAIN_LEVEL"], ""
+        )
+        if effort:
+            env["MODEL_REASONING_EFFORT"] = effort
+        atomic_write_text(
+            RUNS_DIR / run_id / "captain_route.json",
+            json.dumps(captain_route, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
 
     return_code = run_logged_process(
         cmd, cwd=BASE_DIR.parent, env=env, log_path=worker_log,
@@ -374,6 +404,7 @@ def run_generation_job(job_id: int) -> None:
         job.run_id = run_id
         job.updated_at = _utcnow()
         db.commit()
+        captain_route = _load_captain_job_route(job_id)
 
         provider_specs = merge_provider_specs(
             get_provider_specs(settings),
@@ -390,6 +421,7 @@ def run_generation_job(job_id: int) -> None:
             source_language=source_language,
             translation_mode=translation_mode,
             enabled_capabilities=_enabled_capabilities_for_user(db, job.user_id),
+            captain_route=captain_route,
             is_running_check=lambda: _job_status_is_running(db, job_id),
         )
 

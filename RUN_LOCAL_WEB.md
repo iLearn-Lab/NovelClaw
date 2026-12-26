@@ -36,6 +36,11 @@ Service logs are saved in each app's `local_web_portal/data/logs/` directory.
 .\STOP_LOCAL.bat
 ```
 
+The launcher tracks the exact processes it starts. A reused listener is left
+running, and an untracked listener is never terminated automatically. See
+[`docs/CAPTAIN_FLEET.md`](docs/CAPTAIN_FLEET.md) for the Captain Fleet runner,
+task levels, Fast mode, and safe PowerShell shutdown behavior.
+
 ## Manual Startup
 
 ```powershell

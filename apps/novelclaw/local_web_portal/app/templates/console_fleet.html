@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}{{ ui_text('舰长舰队', 'Captain Fleet') }} | NovelClaw{% endblock %}
+{% block content %}
+<section class="page-head fleet-hero">
+  <div>
+    <span class="workspace-eyebrow">{{ ui_text('可审计的任务编排', 'Auditable task orchestration') }}</span>
+    <h1>{{ ui_text('舰长舰队', 'Captain Fleet') }}</h1>
+    <p>{{ ui_text('先规划，再按任务复杂度分派 Codex，最后保留每个决策和执行事件。Fast 只改变速度预算，不会隐藏任务记录。', 'Plan first, route each task to the right Codex depth, and keep every decision and execution event. Fast changes the budget without hiding the record.') }}</p>
+  </div>
+  <div class="fleet-route-badge">
+    <span>{{ ui_text('当前路线', 'Current route') }}</span>
+    <strong>{{ captain_route.profile_label }} · {{ captain_route.level|upper }}</strong>
+    <small>{% if captain_route.fast %}Fast{% else %}{{ ui_text('标准', 'Standard') }}{% endif %} · {{ captain_route.task_kind }}</small>
+  </div>
+</section>
+
+<section class="fleet-profile-grid">
+  {% for profile in fleet_profiles %}
+  <article class="fleet-profile-card{% if profile.slug == captain_route.profile %} is-current{% endif %}">
+    <div class="fleet-profile-head">
+      <span class="fleet-level-dot fleet-level-{{ profile.level }}"></span>
+      <div>
+        <h3>{{ profile.label }}</h3>
+        <div class="row-meta">{{ profile.level|upper }} · {{ profile.model }}</div>
+      </div>
+      {% if profile.slug == captain_route.profile %}<span class="mini-badge status-badge-ok">{{ ui_text('当前', 'Current') }}</span>{% endif %}
+    </div>
+    <p>{{ profile.description }}</p>
+    <div class="fleet-profile-meta">
+      <span>{{ ui_text('并行', 'Parallel') }} {{ profile.max_parallel }}</span>
+      <span>{{ ui_text('超时', 'Timeout') }} {{ profile.timeout_seconds }}s</span>
+    </div>
+    <div class="fleet-capabilities">{% for capability in profile.capabilities[:6] %}<span>{{ capability }}</span>{% endfor %}</div>
+  </article>
+  {% endfor %}
+</section>
+
+<section class="workspace-panel fleet-plan-panel">
+  <div class="panel-head">
+    <div>
+      <span class="workspace-section-kicker">{{ ui_text('发布计划', 'Publish a plan') }}</span>
+      <h2>{{ ui_text('让舰长先做一次路由预览', 'Preview a Captain route') }}</h2>
+    </div>
+    <span class="mini-badge">{{ ui_text('只规划', 'Plan only') }}</span>
+  </div>
+  <form method="post" action="{{ app_path('/console/fleet/plan') }}" class="fleet-plan-form">
+    <label>{{ ui_text('任务目标', 'Objective') }}<textarea name="objective" rows="3" required placeholder="{{ ui_text('例如：审校第三章的连续性并提出最小修改方案', 'Example: review chapter three for continuity and propose the smallest safe patch') }}"></textarea></label>
+    <div class="fleet-plan-fields">
+      <label>{{ ui_text('任务类型', 'Task kind') }}<select name="task_kind"><option value="general">General</option><option value="draft">Draft</option><option value="ideate">Ideate</option><option value="research">Research</option><option value="review">Review</option><option value="refactor">Refactor</option><option value="test">Test</option><option value="design">Design</option></select></label>
+      <label>{{ ui_text('Codex 等级', 'Codex level') }}<select name="codex_tier"><option value="scout" {% if captain_route.tier == 'scout' %}selected{% endif %}>Scout · Fast</option><option value="builder" {% if captain_route.tier == 'builder' %}selected{% endif %}>Builder · Standard</option><option value="architect" {% if captain_route.tier == 'architect' %}selected{% endif %}>Architect · Deep</option><option value="expert" {% if captain_route.tier == 'expert' %}selected{% endif %}>Expert</option></select></label>
+      <label class="fleet-fast-check"><input type="checkbox" name="fast_mode" value="1" {% if captain_route.fast %}checked{% endif %}> <span>{{ ui_text('启用 Fast', 'Enable Fast') }}</span></label>
+    </div>
+    <button type="submit" class="btn btn-primary">{{ ui_text('生成舰长计划', 'Create Captain plan') }}</button>
+  </form>
+</section>
+
+<section class="workspace-panel fleet-plans-panel">
+  <div class="panel-head fleet-panel-head-wrap">
+    <div>
+      <span class="workspace-section-kicker">{{ ui_text('计划历史', 'Plan history') }}</span>
+      <h2>{{ ui_text('可追踪的舰长计划', 'Trackable Captain plans') }}</h2>
+    </div>
+    <span class="mini-badge">{{ fleet_plan_page['total'] }}</span>
+  </div>
+  <form method="get" action="{{ app_path('/console/fleet') }}" class="fleet-plan-filter" role="search">
+    <label>{{ ui_text('搜索计划', 'Search plans') }}<input type="search" name="q" value="{{ fleet_plan_filters.q }}" placeholder="{{ ui_text('按目标或计划 ID 搜索', 'Search objective or plan ID') }}"></label>
+    <label>{{ ui_text('状态', 'Status') }}<select name="status"><option value="" {% if not fleet_plan_filters.status %}selected{% endif %}>{{ ui_text('全部', 'All') }}</option><option value="planned" {% if fleet_plan_filters.status == 'planned' %}selected{% endif %}>Planned</option><option value="completed" {% if fleet_plan_filters.status == 'completed' %}selected{% endif %}>Completed</option><option value="partial" {% if fleet_plan_filters.status == 'partial' %}selected{% endif %}>Partial</option><option value="failed" {% if fleet_plan_filters.status == 'failed' %}selected{% endif %}>Failed</option></select></label>
+    <button type="submit" class="btn btn-secondary">{{ ui_text('筛选', 'Filter') }}</button>
+  </form>
+  {% if fleet_plan_page['items'] %}
+  <div class="fleet-plan-list">
+    {% for plan in fleet_plan_page['items'] %}
+    <article class="fleet-plan-row{% if fleet_selected_plan and fleet_selected_plan.plan_id == plan.plan_id %} is-selected{% endif %}">
+      <div class="fleet-plan-row-main">
+        <div class="fleet-plan-row-title"><a href="{{ app_path('/console/fleet') }}?plan_id={{ plan.plan_id|urlencode }}&amp;q={{ fleet_plan_filters.q|urlencode }}&amp;status={{ fleet_plan_filters.status|urlencode }}">{{ plan.objective }}</a><span class="fleet-status fleet-status--{{ plan.status }}">{{ plan.status|upper }}</span></div>
+        <div class="fleet-plan-row-meta"><code>{{ plan.plan_id }}</code><span>{{ plan.created_at[:19].replace('T', ' ') }}</span><span>{{ plan.event_count }} {{ ui_text('个事件', 'events') }}</span></div>
+      </div>
+      <div class="fleet-plan-row-stats"><strong>{{ plan.completed }}/{{ plan.task_count }}</strong><small>{{ ui_text('已完成', 'done') }}</small></div>
+      <a class="btn btn-quiet fleet-plan-open" href="{{ app_path('/console/fleet') }}?plan_id={{ plan.plan_id|urlencode }}&amp;q={{ fleet_plan_filters.q|urlencode }}&amp;status={{ fleet_plan_filters.status|urlencode }}">{{ ui_text('查看', 'Open') }}</a>
+    </article>
+    {% endfor %}
+  </div>
+  <nav class="fleet-pagination" aria-label="{{ ui_text('舰长计划分页', 'Captain plan pagination') }}">
+    {% if fleet_plan_filters.page > 1 %}<a class="btn btn-quiet" href="{{ app_path('/console/fleet') }}?page={{ fleet_plan_filters.page - 1 }}&amp;status={{ fleet_plan_filters.status|urlencode }}&amp;q={{ fleet_plan_filters.q|urlencode }}">{{ ui_text('上一页', 'Previous') }}</a>{% endif %}
+    <span>{{ ui_text('第', 'Page') }} {{ fleet_plan_filters.page }} · {{ fleet_plan_page['total'] }}</span>
+    {% if fleet_plan_page['has_more'] %}<a class="btn btn-quiet" href="{{ app_path('/console/fleet') }}?page={{ fleet_plan_filters.page + 1 }}&amp;status={{ fleet_plan_filters.status|urlencode }}&amp;q={{ fleet_plan_filters.q|urlencode }}">{{ ui_text('下一页', 'Next') }}</a>{% endif %}
+  </nav>
+  {% else %}
+  <div class="empty-panel">{{ ui_text('还没有符合条件的计划。提交任务目标后，舰长会在这里保留可追踪记录。', 'No matching plans yet. Submit an objective and the Captain will keep a traceable record here.') }}</div>
+  {% endif %}
+</section>
+
+{% if fleet_selected_plan %}
+<section class="workspace-panel fleet-detail-panel">
+  <div class="panel-head fleet-panel-head-wrap">
+    <div>
+      <span class="workspace-section-kicker">{{ ui_text('计划详情', 'Plan detail') }}</span>
+      <h2>{{ fleet_selected_plan.objective }}</h2>
+    </div>
+    <span class="fleet-status fleet-status--{{ fleet_selected_plan.status }}">{{ fleet_selected_plan.status|upper }}</span>
+  </div>
+  <div class="fleet-detail-meta"><code>{{ fleet_selected_plan.plan_id }}</code><span>{{ fleet_selected_plan.event_count }} {{ ui_text('个事件', 'events') }}</span><span>{{ fleet_selected_plan.completed }}/{{ fleet_selected_plan.task_count }} {{ ui_text('任务完成', 'tasks complete') }}</span></div>
+  <div class="fleet-event-list fleet-event-list--detail">
+    {% for event in fleet_selected_plan.events|reverse %}
+    <article class="fleet-event-row"><div class="fleet-event-marker"></div><div class="fleet-event-main"><strong>{{ event.event_type }}</strong><span>{{ event.task_id or event.plan_id }}</span></div><time datetime="{{ event.timestamp }}">{{ event.timestamp[:19].replace('T', ' ') }}</time><code>{{ event.payload.profile or event.payload.status or '' }}</code></article>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<section class="workspace-panel fleet-events-panel">
+  <div class="panel-head">
+    <div>
+      <span class="workspace-section-kicker">{{ ui_text('证据账本', 'Evidence ledger') }}</span>
+      <h2>{{ ui_text('最近舰队事件', 'Recent fleet events') }}</h2>
+    </div>
+    <span class="mini-badge">{{ fleet_events|length }}</span>
+  </div>
+  {% if fleet_events %}
+  <div class="fleet-event-list">
+    {% for event in fleet_events|reverse %}
+    <article class="fleet-event-row">
+      <div class="fleet-event-marker"></div>
+      <div class="fleet-event-main"><strong>{{ event.event_type }}</strong><span>{{ event.task_id or event.plan_id }}</span></div>
+      <time datetime="{{ event.timestamp }}">{{ event.timestamp[:19].replace('T', ' ') }}</time>
+      <code>{{ event.payload.profile or event.payload.status or '' }}</code>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-panel">{{ ui_text('还没有舰队事件。提交一次计划后，这里会显示路由、执行和完成记录。', 'No fleet events yet. Submit a plan to see routing, execution, and completion records here.') }}</div>
+  {% endif %}
+</section>
+{% endblock %}

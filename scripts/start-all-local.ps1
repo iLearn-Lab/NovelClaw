@@ -7,6 +7,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$runtimeStatePath = Join-Path $root "state_snapshots\local-services.json"
+$runtimeRecords = @()
 
 if ($RestoreState.IsPresent) {
   & (Join-Path $PSScriptRoot "restore-server-state.ps1") -Force
@@ -120,6 +122,18 @@ foreach ($svc in $services) {
   $listener = Get-ListeningProcessInfo -Port $svc.Port
   if ($listener) {
     if ($RestartExisting.IsPresent) {
+      if ($listener.Path) {
+        try {
+          $expectedPath = (Resolve-Path $pythonExe).Path
+          $listenerPath = (Resolve-Path $listener.Path).Path
+          if ($listenerPath -ne $expectedPath) {
+            throw "Port $($svc.Port) is occupied by '$($listener.Path)', not the configured Python executable. Refusing to stop an unrelated process."
+          }
+        } catch {
+          if ($_.Exception.Message -like "Port $($svc.Port) is occupied*") { throw }
+          throw "Port $($svc.Port) is occupied and its process path could not be verified. Refusing to stop an unrelated process."
+        }
+      }
       try {
         Stop-Process -Id $listener.ProcessId -Force -ErrorAction Stop
         Start-Sleep -Milliseconds 600
@@ -129,6 +143,15 @@ foreach ($svc in $services) {
       }
     } else {
       Write-Host "[reuse] $($svc.Name) already listening on :$($svc.Port) pid=$($listener.ProcessId) $($listener.ProcessName)"
+      $runtimeRecords += [ordered]@{
+        Name = $svc.Name
+        Port = $svc.Port
+        ProcessId = $listener.ProcessId
+        ProcessPath = $listener.Path
+        Workdir = $svc.Workdir
+        Owned = $false
+        StartedAtUtc = $null
+      }
       continue
     }
   }
@@ -147,6 +170,17 @@ foreach ($svc in $services) {
     } catch { Start-Sleep -Milliseconds 250 }
   }
   if (-not $ready) { throw "$($svc.Name) did not become ready. See $logDir\server-error.log" }
+  $runtimeRecords += [ordered]@{
+    Name = $svc.Name
+    Port = $svc.Port
+    ProcessId = $process.Id
+    ProcessPath = $pythonExe
+    Workdir = $svc.Workdir
+    Owned = $true
+    StartedAtUtc = (Get-Date).ToUniversalTime().ToString("o")
+  }
+  New-Item -ItemType Directory -Force -Path (Split-Path $runtimeStatePath -Parent) | Out-Null
+  $runtimeRecords | ConvertTo-Json -Depth 6 | Set-Content -Path $runtimeStatePath -Encoding UTF8
   Write-Host "[ready] $($svc.Name) pid=$($process.Id) logs=$logDir"
 }
 
@@ -155,3 +189,4 @@ Write-Host "Open in browser:"
 Write-Host "  Auth Portal : http://127.0.0.1:8010/select-mode"
 Write-Host "  MultiAgent  : http://127.0.0.1:8011/dashboard"
 Write-Host "  NovelClaw   : http://127.0.0.1:8012/dashboard"
+Write-Host "  Ownership   : $runtimeStatePath"

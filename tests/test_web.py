@@ -27,6 +27,7 @@ def test_all_workspace_pages_render(signed_in):
             for path in (
                 "chat",
                 "tasks",
+                "fleet",
                 "sessions",
                 "models",
                 "env",
@@ -49,6 +50,16 @@ def test_all_workspace_pages_render(signed_in):
         response = signed_in.client.get(route)
         assert response.status_code == 200, (route, response.text[:200])
         assert "<html" in response.text
+
+
+def test_v2_console_surfaces_version_and_fleet_history(signed_in):
+    if signed_in.name != "novelclaw":
+        pytest.skip("NovelClaw v2 console only")
+    response = signed_in.client.get("/console/fleet")
+    assert response.status_code == 200
+    assert "Captain Fleet" in response.text or "舰长舰队" in response.text
+    assert "2.1.0" in response.text
+    assert "Plan history" in response.text or "计划历史" in response.text
 
 
 def test_portal_preserves_browser_host(service):
@@ -197,6 +208,71 @@ def test_agent_api_auth_and_story_lifecycle(workspace):
     assert not client.post(
         f"/api/v1/stories/{story_id}/cancel", headers=headers
     ).json()["canceled"]
+
+
+def test_captain_fleet_api_routes_and_keeps_evidence(workspace):
+    if workspace.name != "novelclaw":
+        pytest.skip("NovelClaw token API only")
+    headers = {"Authorization": "Bearer test-agent-token"}
+    profiles = workspace.client.get("/api/v1/fleet/profiles", headers=headers)
+    assert profiles.status_code == 200
+    assert {row["level"] for row in profiles.json()["profiles"]} >= {"fast", "standard", "deep", "expert"}
+
+    response = workspace.client.post(
+        "/api/v1/fleet/plan",
+        headers=headers,
+        json={
+            "objective": "Review chapter continuity and propose a safe patch",
+            "codex_tier": "architect",
+            "fast_mode": False,
+            "task_kind": "review",
+        },
+    )
+    assert response.status_code == 200
+    route = response.json()["route"]
+    assert route["tier"] == "architect"
+    assert route["level"] == "deep"
+    assert route["profile"] == "codex-deep"
+
+    events = workspace.client.get("/api/v1/fleet/events", headers=headers)
+    assert events.status_code == 200
+    assert any(item["event_type"] == "plan_created" for item in events.json()["events"])
+
+
+def test_captain_fleet_plan_history_supports_filters_and_detail(workspace):
+    if workspace.name != "novelclaw":
+        pytest.skip("NovelClaw token API only")
+    headers = {"Authorization": "Bearer test-agent-token"}
+    response = workspace.client.post(
+        "/api/v1/fleet/plan",
+        headers=headers,
+        json={"objective": "Searchable continuity review", "codex_tier": "expert", "task_kind": "review"},
+    )
+    assert response.status_code == 200
+    plan_id = response.json()["route"]["plan_id"]
+
+    page = workspace.client.get(
+        "/api/v1/fleet/plans",
+        headers=headers,
+        params={"q": "searchable", "limit": 1},
+    )
+    assert page.status_code == 200
+    assert page.json()["pagination"]["total"] >= 1
+    assert page.json()["plans"][0]["plan_id"] == plan_id
+
+    detail = workspace.client.get(f"/api/v1/fleet/plans/{plan_id}", headers=headers)
+    assert detail.status_code == 200
+    assert detail.json()["plan"]["objective"] == "Searchable continuity review"
+    filtered_events = workspace.client.get(
+        "/api/v1/fleet/events",
+        headers=headers,
+        params={"plan_id": plan_id, "event_type": "plan_created"},
+    )
+    assert filtered_events.status_code == 200
+    assert len(filtered_events.json()["events"]) == 1
+
+    missing = workspace.client.get("/api/v1/fleet/plans/plan-missing", headers=headers)
+    assert missing.status_code == 404
 
 
 def test_env_write_failure_is_reported_without_applying_changes(signed_in, monkeypatch):

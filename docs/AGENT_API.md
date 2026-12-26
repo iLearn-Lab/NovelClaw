@@ -100,7 +100,13 @@ curl -L -H "X-API-Key: $APP_AGENT_API_KEY" \
 
 ## Endpoints
 
+- `GET /api/v1/version`
 - `GET /api/v1/health`
+- `GET /api/v1/fleet/profiles`
+- `POST /api/v1/fleet/plan`
+- `GET /api/v1/fleet/plans`
+- `GET /api/v1/fleet/plans/{plan_id}`
+- `GET /api/v1/fleet/events`
 - `GET /api/v1/providers`
 - `POST /api/v1/providers`
 - `POST /api/v1/providers/{provider}/api-key`
@@ -111,3 +117,31 @@ curl -L -H "X-API-Key: $APP_AGENT_API_KEY" \
 - `GET /api/v1/stories/{story_id}/chapters`
 - `GET /api/v1/stories/{story_id}/chapters/{chapter_no}`
 - `GET /api/v1/stories/{story_id}/export`
+
+## Captain Fleet
+
+Discover the runtime contract before using optional fleet routes:
+
+```bash
+curl -H "X-API-Key: $APP_AGENT_API_KEY" \
+  http://127.0.0.1:8012/api/v1/version
+```
+
+Create a bounded route plan:
+
+```bash
+curl -X POST http://127.0.0.1:8012/api/v1/fleet/plan \
+  -H "X-API-Key: $APP_AGENT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "objective": "Review chapter continuity and propose a safe patch",
+    "codex_tier": "architect",
+    "task_kind": "review",
+    "fast_mode": false
+  }'
+```
+
+Plans are read from the user-scoped audit ledger. Use `q`, `status`, `limit`,
+and `offset` with `/api/v1/fleet/plans` for bounded history queries. Use
+`plan_id` or `event_type` with `/api/v1/fleet/events` when inspecting one
+execution trace.

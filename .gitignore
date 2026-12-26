@@ -21,6 +21,7 @@ htmlcov/
 test-results/
 playwright-report/
 apps/**/runs/
+runs/
 apps/**/vector_db/
 apps/**/local_web_portal/data/*.db-*
 apps/**/local_web_portal/data/*.db.*

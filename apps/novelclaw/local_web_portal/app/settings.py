@@ -86,7 +86,7 @@ def _resolve_optional_database_url(name: str) -> str:
 
 @dataclass(frozen=True)
 class Settings:
-    app_name: str = "Long Story Portal"
+    app_name: str = env_or_default("APP_NAME", "NovelClaw")
     database_url: str = _resolve_database_url()
     auth_database_url: str = _resolve_optional_database_url("APP_AUTH_DATABASE_URL")
     https_only: bool = os.getenv("APP_HTTPS_ONLY", "0") == "1"

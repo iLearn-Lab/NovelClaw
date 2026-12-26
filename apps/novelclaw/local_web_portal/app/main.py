@@ -6,6 +6,7 @@ import re
 import secrets
 import shutil
 import threading
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -43,6 +44,7 @@ from .db import SessionLocal, engine, get_db, open_auth_db
 from .job_runner import run_generation_job
 from .downloads import output_download_response, chapters_archive_response
 from .models import ApiCredential, Base, CapabilityPreference, GenerationJob, IdeaCopilotSession, ProviderConfig, User
+from .ops import OperationalMiddleware
 from .provider_registry import (
     ProviderSpec,
     get_provider_specs,
@@ -53,7 +55,10 @@ from .provider_registry import (
 )
 from .security import SESSION_SECRET, decrypt_api_key, encrypt_api_key, hash_password, verify_password
 from .settings import BASE_DIR, RUNS_DIR, settings
+from .version import API_VERSION, runtime_metadata
 from capability_registry import CAPABILITY_REGISTRY, capability_map, default_enabled_capability_slugs, normalize_capability_slugs
+from workflow.codex_fleet import AuditLedger, CodexFleet, TaskKind, TaskLevel, TaskRequest, default_profiles
+from workflow.fleet_views import filter_and_paginate_plans, plan_detail, summarize_plan_events
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 ANSI_ESCAPE_RE = re.compile(r"\x1B\[[0-?]*[ -/]*[@-~]")
@@ -390,7 +395,15 @@ MEMORY_COUNT_KEYS = (
     "fact_cards",
 )
 
-app = FastAPI(title=settings.app_name)
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    """Run database setup and stale-job recovery once per app lifespan."""
+
+    startup()
+    yield
+
+
+app = FastAPI(title=settings.app_name, lifespan=lifespan)
 app.add_middleware(
     SessionMiddleware,
     secret_key=SESSION_SECRET,
@@ -399,9 +412,21 @@ app.add_middleware(
     https_only=settings.https_only,
     domain=settings.session_cookie_domain or None,
 )
+app.add_middleware(OperationalMiddleware)
 
 app.mount("/static", StaticFiles(directory=BASE_DIR / "app" / "static"), name="static")
 templates = Jinja2Templates(directory=str(BASE_DIR / "app" / "templates"))
+
+# Captain control plane. It records plans and transitions without starting a
+# model process. Generation workers consume the selected route separately.
+_FLEET_LEDGER = AuditLedger(RUNS_DIR / "captain_fleet" / "events.jsonl")
+_FLEET = CodexFleet(ledger=_FLEET_LEDGER)
+_CAPTAIN_TIER_LEVELS = {
+    "scout": TaskLevel.FAST,
+    "builder": TaskLevel.STANDARD,
+    "architect": TaskLevel.DEEP,
+    "expert": TaskLevel.EXPERT,
+}
 
 
 SHARED_PORTAL_PATHS = {
@@ -415,10 +440,10 @@ SHARED_PORTAL_PATHS = {
     "/mode-a",
     "/mode-b",
     "/healthz",
+    "/readyz",
 }
 
 
-@app.on_event("startup")
 def startup() -> None:
     Base.metadata.create_all(bind=engine)
     # Recover jobs left in non-terminal state after a server/process restart.
@@ -625,6 +650,21 @@ templates.env.globals["app_base_path"] = settings.base_path
 @app.get("/healthz")
 def healthz():
     return {"ok": True}
+
+
+@app.get("/readyz")
+def readyz():
+    """Report whether the portal can reach its configured database."""
+
+    try:
+        with SessionLocal() as db:
+            db.execute(select(1))
+    except Exception:
+        return JSONResponse(
+            {"ok": False, "checks": {"database": "failed"}},
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    return {"ok": True, "checks": {"database": "ok"}, "version": runtime_metadata()["version"]}
 
 
 def _tail_text(path: Path, max_chars: int = 12000) -> str:
@@ -1974,6 +2014,7 @@ def _console_context(request: Request, db: Session, user: User, active_nav: str)
     }
     if not session_state.get("ui_language"):
         session_state["ui_language"] = ui_language
+    captain_route = _captain_route_from_state(session_state, ui_language)
 
     latest_turn = latest_assistant_turn(session_state) if chat_session else {
         "role": "assistant",
@@ -2023,6 +2064,8 @@ def _console_context(request: Request, db: Session, user: User, active_nav: str)
     agent_runtime = _build_agent_runtime(_build_agent_catalog(), capability_catalog, story_assets, memory_overview, ui_language)
     style_profile = _build_style_profile(chat_session, latest_turn)
     model_overview = _build_model_overview(provider_specs, cred_map, custom_providers, ui_language)
+    fleet_profiles = _captain_profile_catalog(ui_language)
+    runtime_contract = runtime_metadata()
     mcp_surface = _build_mcp_surface(capability_catalog, len(provider_list), memory_bank_cards, ui_language)
     env_overview = _build_env_overview()
     status_summary = {
@@ -2045,6 +2088,9 @@ def _console_context(request: Request, db: Session, user: User, active_nav: str)
         "plot_points": len(story_assets.get("plot_points") or []),
         "characters": len(character_cards),
         "world_facts": len(story_assets.get("world_settings") or []),
+        "fleet_level": captain_route.get("level", "standard"),
+        "fleet_profile": captain_route.get("profile", "codex-standard"),
+        "fleet_fast": bool(captain_route.get("fast", False)),
     }
     current_path = _current_public_path(request)
 
@@ -2086,6 +2132,10 @@ def _console_context(request: Request, db: Session, user: User, active_nav: str)
         "world_view": world_view,
         "style_profile": style_profile,
         "model_overview": model_overview,
+        "captain_route": captain_route,
+        "fleet_profiles": fleet_profiles,
+        "fleet_events": _fleet_events_for_user(user.id),
+        "runtime_contract": runtime_contract,
         "mcp_surface": mcp_surface,
         "env_overview": env_overview,
         "status_summary": status_summary,
@@ -2531,6 +2581,8 @@ def _start_generation_from_idea_session(db: Session, session: IdeaCopilotSession
         raise ValueError("Session changed; refresh before confirming generation")
 
     job = _create_generation_job(db, user_id, session.provider, final_idea, commit=False)
+    captain_route = _captain_route_from_state(state)
+    _persist_captain_job_route(job.id, captain_route)
     session.status = "confirmed"
     session.final_job_id = job.id
     session.refined_idea = str(state.get("refined_idea") or session.refined_idea or session.original_idea)
@@ -2799,6 +2851,196 @@ def _payload_text(payload: Dict[str, object], *names: str) -> str:
     return ""
 
 
+def _captain_route_path(job_id: int) -> Path:
+    return RUNS_DIR / "captain_fleet" / "jobs" / f"{int(job_id)}.json"
+
+
+def _persist_captain_job_route(job_id: int, route: Dict[str, object]) -> None:
+    path = _captain_route_path(job_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(path, json.dumps(route, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _infer_captain_kind(text: str) -> TaskKind:
+    value = str(text or "").lower()
+    if any(token in value for token in ("review", "audit", "审校", "检查", "校对")):
+        return TaskKind.REVIEW
+    if any(token in value for token in ("test", "测试", "验证", "qa")):
+        return TaskKind.TEST
+    if any(token in value for token in ("refactor", "重构", "迁移", "修复代码", "bug")):
+        return TaskKind.REFACTOR
+    if any(token in value for token in ("research", "研究", "调研", "资料")):
+        return TaskKind.RESEARCH
+    if any(token in value for token in ("design", "界面", "前端", "架构图", "设计")):
+        return TaskKind.DESIGN
+    if any(token in value for token in ("outline", "大纲", "idea", "创意", "构思")):
+        return TaskKind.IDEATE
+    return TaskKind.DRAFT
+
+
+def _captain_complexity(text: str, kind: TaskKind) -> int:
+    length = len(str(text or "").strip())
+    baseline = 35 if kind in {TaskKind.DRAFT, TaskKind.IDEATE} else 55
+    if length > 900:
+        baseline += 20
+    if length > 2400:
+        baseline += 15
+    if kind in {TaskKind.REVIEW, TaskKind.REFACTOR, TaskKind.TEST, TaskKind.ORCHESTRATE}:
+        baseline += 20
+    return max(0, min(100, baseline))
+
+
+def _captain_route_for_task(
+    objective: str,
+    *,
+    tier: str = "",
+    model_hint: str = "",
+    fast_value: object = None,
+    task_kind: str = "",
+    complexity: object = None,
+    user_id: int | None = None,
+    previous: Dict[str, object] | None = None,
+) -> Dict[str, object]:
+    previous = previous if isinstance(previous, dict) else {}
+    clean_tier = str(tier or previous.get("tier") or "builder").strip().lower()
+    if clean_tier not in _CAPTAIN_TIER_LEVELS:
+        clean_tier = "builder"
+    default_fast = bool(previous.get("fast", False)) if previous else bool(settings.fast_mode)
+    fast = _payload_bool(fast_value, default=default_fast)
+    requested_level = _CAPTAIN_TIER_LEVELS[clean_tier]
+    if clean_tier == "scout" and not fast:
+        requested_level = TaskLevel.STANDARD
+    kind = TaskKind.parse(task_kind) if str(task_kind or "").strip() else _infer_captain_kind(objective)
+    try:
+        parsed_complexity = int(complexity) if complexity is not None and str(complexity).strip() else _captain_complexity(objective, kind)
+    except (TypeError, ValueError):
+        parsed_complexity = _captain_complexity(objective, kind)
+    task = TaskRequest(
+        title=str(objective or "Captain mission").strip()[:160] or "Captain mission",
+        description=str(objective or "").strip(),
+        kind=kind,
+        level=requested_level,
+        fast=fast,
+        complexity=parsed_complexity,
+        metadata={"user_id": int(user_id) if user_id is not None else None},
+    )
+    plan = _FLEET.plan(
+        str(objective or "Captain mission").strip() or "Captain mission",
+        [task],
+        commander="captain",
+        metadata={"user_id": int(user_id) if user_id is not None else None, "source": "novelclaw-web"},
+    )
+    assignment = plan.assignments[0]
+    return {
+        "tier": clean_tier,
+        "level": assignment.profile.level.value,
+        "fast": bool(fast),
+        "task_kind": kind.value,
+        "profile": assignment.profile.slug,
+        "profile_label": assignment.profile.label,
+        "provider": assignment.profile.provider,
+        "model": assignment.profile.model or str(model_hint or "").strip(),
+        "model_hint": str(model_hint or "").strip(),
+        "rationale": assignment.rationale,
+        "plan_id": plan.plan_id,
+        "selected_at": assignment.assigned_at,
+    }
+
+
+def _captain_profile_catalog(language: str = "en") -> List[Dict[str, object]]:
+    rows = []
+    for profile in default_profiles():
+        rows.append(
+            {
+                "slug": profile.slug,
+                "label": profile.label,
+                "level": profile.level.value,
+                "model": profile.model,
+                "provider": profile.provider,
+                "timeout_seconds": profile.timeout_seconds,
+                "max_parallel": profile.max_parallel,
+                "capabilities": sorted(profile.capabilities),
+                "description": _lang_text(
+                    language,
+                    f"{profile.level.value} 级 Codex，覆盖 {', '.join(sorted(profile.capabilities)[:4])}",
+                    f"{profile.level.value.title()} Codex with {', '.join(sorted(profile.capabilities)[:4])} coverage",
+                ),
+            }
+        )
+    return rows
+
+
+def _captain_route_from_state(state: Dict[str, object], language: str = "en") -> Dict[str, object]:
+    route = state.get("captain_route") if isinstance(state, dict) else None
+    if isinstance(route, dict) and route.get("profile"):
+        return route
+    return {
+        "tier": "builder",
+        "level": "standard",
+        "fast": bool(settings.fast_mode),
+        "task_kind": "draft",
+        "profile": "codex-standard",
+        "profile_label": _lang_text(language, "Codex 标准", "Codex Standard"),
+        "provider": "codex",
+        "model": os.getenv("CODEX_STANDARD_MODEL", "gpt-5.2"),
+        "model_hint": "codex",
+        "rationale": _lang_text(language, "等待舰长分派", "Waiting for Captain assignment"),
+        "plan_id": "",
+        "selected_at": "",
+    }
+
+
+def _fleet_events_for_user(user_id: int, limit: int | None = 80) -> List[Dict[str, object]]:
+    events = _FLEET_LEDGER.as_dicts()
+    try:
+        target_user_id = int(user_id)
+    except (TypeError, ValueError):
+        return []
+    plan_ids = set()
+    for event in events:
+        payload = event.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        candidate = payload.get("user_id")
+        if candidate is None:
+            metadata = payload.get("metadata")
+            candidate = metadata.get("user_id") if isinstance(metadata, dict) else None
+        try:
+            matches_user = int(candidate) == target_user_id
+        except (TypeError, ValueError):
+            matches_user = False
+        plan_id = str(event.get("plan_id") or "").strip()
+        if matches_user and plan_id:
+            plan_ids.add(plan_id)
+    filtered = [event for event in events if str(event.get("plan_id") or "") in plan_ids]
+    if limit is None:
+        return filtered
+    return filtered[-max(1, int(limit)) :]
+
+
+def _fleet_plan_list_for_user(
+    user_id: int,
+    *,
+    query: str = "",
+    status_filter: str = "",
+    limit: int = 20,
+    offset: int = 0,
+) -> Dict[str, object]:
+    events = _fleet_events_for_user(user_id, limit=None)
+    return filter_and_paginate_plans(
+        summarize_plan_events(events),
+        query=query,
+        status=status_filter,
+        limit=limit,
+        offset=offset,
+    )
+
+
+def _fleet_plan_detail_for_user(user_id: int, plan_id: str) -> Dict[str, object] | None:
+    events = _fleet_events_for_user(user_id, limit=None)
+    return plan_detail(events, plan_id)
+
+
 def _select_agent_provider(db: Session, user_id: int, raw_provider: str) -> str:
     provider_specs = _all_provider_specs_for_user(db, user_id)
     provider = normalize_slug(raw_provider or settings.default_provider)
@@ -2944,6 +3186,12 @@ def _api_job_payload(job: GenerationJob, *, include_logs: bool = False) -> Dict[
         "chapter_count": progress["chapter_count"],
         "progress_snapshot": progress["progress_snapshot"],
     }
+    try:
+        route_payload = json.loads(_captain_route_path(job.id).read_text(encoding="utf-8"))
+        if isinstance(route_payload, dict):
+            payload["captain_route"] = route_payload
+    except (FileNotFoundError, OSError, ValueError, TypeError):
+        pass
     if include_logs:
         payload["worker_log_tail"] = progress["worker_log_tail"]
         payload["progress_log_tail"] = progress["progress_log_tail"]
@@ -2961,7 +3209,110 @@ def _api_chapters_payload(job: GenerationJob, include_content: bool = True) -> L
 
 @app.get("/api/v1/health")
 def api_v1_health(_: None = Depends(_require_agent_token)):
-    return {"ok": True, "modelless_mode": _modelless_mode_enabled()}
+    return {
+        "ok": True,
+        "modelless_mode": _modelless_mode_enabled(),
+        **runtime_metadata(),
+    }
+
+
+@app.get("/api/v1/version")
+def api_v1_version(_: None = Depends(_require_agent_token)):
+    """Expose the stable runtime and integration contract identity."""
+
+    return {
+        "ok": True,
+        **runtime_metadata(),
+        "contract": {
+            "agent_api": f"/api/{API_VERSION}",
+            "health": f"/api/{API_VERSION}/health",
+            "fleet_profiles": f"/api/{API_VERSION}/fleet/profiles",
+            "fleet_plan": f"/api/{API_VERSION}/fleet/plan",
+            "fleet_events": f"/api/{API_VERSION}/fleet/events",
+            "stories": f"/api/{API_VERSION}/stories",
+        },
+    }
+
+
+@app.get("/api/v1/fleet/profiles")
+def api_v1_fleet_profiles(_: None = Depends(_require_agent_token)):
+    return {"commander": "captain", "profiles": _captain_profile_catalog("en")}
+
+
+@app.post("/api/v1/fleet/plan")
+async def api_v1_fleet_plan(request: Request, _: None = Depends(_require_agent_token), db: Session = Depends(get_db)):
+    user = _agent_user(db)
+    payload = await _json_payload(request)
+    objective = _payload_text(payload, "objective", "task", "title")
+    if not objective:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="objective is required")
+    route = _captain_route_for_task(
+        objective,
+        tier=_payload_text(payload, "codex_tier", "tier", "level"),
+        model_hint=_payload_text(payload, "codex_model", "model"),
+        fast_value=payload.get("fast_mode", payload.get("fast")),
+        task_kind=_payload_text(payload, "task_kind", "kind"),
+        complexity=payload.get("complexity"),
+        user_id=user.id,
+    )
+    return {
+        "ok": True,
+        "commander": "captain",
+        "route": route,
+        "plan": _fleet_plan_detail_for_user(user.id, str(route.get("plan_id") or "")),
+        "events": _fleet_events_for_user(user.id),
+    }
+
+
+@app.get("/api/v1/fleet/plans")
+def api_v1_fleet_plans(
+    limit: int = 20,
+    offset: int = 0,
+    status: str = "",
+    q: str = "",
+    _: None = Depends(_require_agent_token),
+    db: Session = Depends(get_db),
+):
+    user = _agent_user(db)
+    page = _fleet_plan_list_for_user(
+        user.id,
+        query=q,
+        status_filter=status,
+        limit=max(1, min(100, int(limit))),
+        offset=max(0, int(offset)),
+    )
+    return {"plans": page["items"], "pagination": {key: page[key] for key in ("total", "limit", "offset", "has_more", "next_offset")}}
+
+
+@app.get("/api/v1/fleet/plans/{plan_id}")
+def api_v1_fleet_plan_detail(plan_id: str, _: None = Depends(_require_agent_token), db: Session = Depends(get_db)):
+    user = _agent_user(db)
+    detail = _fleet_plan_detail_for_user(user.id, plan_id)
+    if not detail:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Fleet plan not found")
+    return {"plan": detail}
+
+
+@app.get("/api/v1/fleet/events")
+def api_v1_fleet_events(
+    limit: int = 80,
+    plan_id: str = "",
+    event_type: str = "",
+    _: None = Depends(_require_agent_token),
+    db: Session = Depends(get_db),
+):
+    user = _agent_user(db)
+    requested_limit = max(1, min(500, int(limit)))
+    clean_plan_id = str(plan_id or "").strip()
+    clean_event_type = str(event_type or "").strip()
+    events = _fleet_events_for_user(user.id, limit=None if clean_plan_id or clean_event_type else requested_limit)
+    if clean_plan_id:
+        events = [event for event in events if str(event.get("plan_id") or "") == clean_plan_id]
+    if clean_event_type:
+        events = [event for event in events if str(event.get("event_type") or "") == clean_event_type]
+    if clean_plan_id or clean_event_type:
+        events = events[-requested_limit:]
+    return {"events": events}
 
 
 @app.get("/api/v1/providers")
@@ -3040,6 +3391,18 @@ async def api_v1_create_story(request: Request, _: None = Depends(_require_agent
     provider = _select_agent_provider(db, user.id, _payload_text(payload, "provider"))
     idea = _build_agent_idea(payload)
     job = _create_generation_job(db, user.id, provider, idea)
+    _persist_captain_job_route(
+        job.id,
+        _captain_route_for_task(
+            idea,
+            tier=_payload_text(payload, "codex_tier", "tier", "level"),
+            model_hint=_payload_text(payload, "codex_model", "model"),
+            fast_value=payload.get("fast_mode", payload.get("fast")),
+            task_kind=_payload_text(payload, "task_kind", "kind"),
+            complexity=payload.get("complexity"),
+            user_id=user.id,
+        ),
+    )
     if _payload_bool(payload.get("start"), default=_payload_bool(payload.get("auto_start"), default=False)):
         job = _start_agent_job(db, user.id, job)
     return JSONResponse(_api_job_payload(job), status_code=status.HTTP_201_CREATED)
@@ -3750,6 +4113,72 @@ def console_tasks(request: Request, db: Session = Depends(get_db)):
         message=_ui_text(_ui_language(request), "Claw \u8fd0\u884c\u73b0\u5728\u76f4\u63a5\u663e\u793a\u5728\u804a\u5929\u5de5\u4f5c\u53f0\u5185\u3002", "Claw runs are now shown directly inside the chat workspace."),
     )
 
+
+@app.get("/console/fleet")
+def console_fleet(
+    request: Request,
+    page: int = 1,
+    status: str = "",
+    q: str = "",
+    plan_id: str = "",
+    db: Session = Depends(get_db),
+):
+    user = _current_user(request, db)
+    if not user:
+        return _redirect("/login")
+    safe_page = max(1, int(page or 1))
+    page_size = 10
+    plan_page = _fleet_plan_list_for_user(
+        user.id,
+        query=q,
+        status_filter=status,
+        limit=page_size,
+        offset=(safe_page - 1) * page_size,
+    )
+    selected_plan = _fleet_plan_detail_for_user(user.id, plan_id) if plan_id else None
+    return templates.TemplateResponse(
+        "console_fleet.html",
+        _console_page_context(
+            request,
+            db,
+            user,
+            active_nav="fleet",
+            fleet_plan_page=plan_page,
+            fleet_selected_plan=selected_plan,
+            fleet_plan_filters={"page": safe_page, "status": status, "q": q, "plan_id": plan_id},
+        ),
+    )
+
+
+@app.post("/console/fleet/plan")
+def console_fleet_plan(
+    request: Request,
+    objective: str = Form(...),
+    codex_tier: str = Form("builder"),
+    task_kind: str = Form("general"),
+    fast_mode: str = Form(""),
+    db: Session = Depends(get_db),
+):
+    user = _current_user(request, db)
+    if not user:
+        return _redirect("/login")
+    objective = str(objective or "").strip()
+    if not objective:
+        return _redirect_with_notice("/console/fleet", error=_ui_text(_ui_language(request), "请填写任务目标。", "Enter a task objective first."))
+    route = _captain_route_for_task(
+        objective,
+        tier=codex_tier,
+        fast_value=fast_mode,
+        task_kind=task_kind,
+        user_id=user.id,
+    )
+    message = _ui_text(
+        _ui_language(request),
+        f"舰长已创建计划：{route['profile_label']} · {route['level']}。",
+        f"Captain plan created: {route['profile_label']} · {route['level']}.",
+    )
+    return _redirect_with_notice("/console/fleet", message=message)
+
 @app.get("/console/workspace")
 def console_workspace(request: Request, db: Session = Depends(get_db)):
     user = _current_user(request, db)
@@ -4318,6 +4747,10 @@ def start_idea_copilot(
     request: Request,
     idea: str = Form(...),
     provider: str = Form(...),
+    codex_tier: str = Form(""),
+    codex_model: str = Form(""),
+    fast_mode: str = Form(""),
+    task_kind: str = Form(""),
     db: Session = Depends(get_db),
 ):
     user = _current_user(request, db)
@@ -4342,6 +4775,14 @@ def start_idea_copilot(
         return _redirect_with_notice("/console/chat", error=str(exc))
 
     source_language = detect_language(idea)
+    captain_route = _captain_route_for_task(
+        idea,
+        tier=codex_tier,
+        model_hint=codex_model,
+        fast_value=fast_mode,
+        task_kind=task_kind,
+        user_id=user.id,
+    )
     state_payload = {
         "version": 2,
         "messages": [],
@@ -4351,6 +4792,7 @@ def start_idea_copilot(
         "source_language": source_language,
         "ui_language": source_language,
         "translation_mode": "follow_input",
+        "captain_route": captain_route,
     }
     session = IdeaCopilotSession(
         user_id=user.id,
@@ -4427,6 +4869,10 @@ def idea_copilot_reply(
     session_id: int,
     request: Request,
     reply: str = Form(...),
+    codex_tier: str = Form(""),
+    codex_model: str = Form(""),
+    fast_mode: str = Form(""),
+    task_kind: str = Form(""),
     db: Session = Depends(get_db),
 ):
     user = _current_user(request, db)
@@ -4452,6 +4898,16 @@ def idea_copilot_reply(
         if request.headers.get("x-requested-with") == "fetch":
             return JSONResponse({"ok": False, "error": "Previous reply is still processing"}, status_code=409)
         return _redirect_with_notice(f"/console/chat?session_id={session_id}", error="Previous reply is still processing")
+
+    state["captain_route"] = _captain_route_for_task(
+        str(state.get("refined_idea") or session.refined_idea or session.original_idea or reply),
+        tier=codex_tier,
+        model_hint=codex_model,
+        fast_value=fast_mode,
+        task_kind=task_kind,
+        user_id=user.id,
+        previous=state.get("captain_route") if isinstance(state.get("captain_route"), dict) else None,
+    )
 
     provider_specs = _provider_specs_for_user(db, user.id)
     spec = provider_specs.get(session.provider)
@@ -4637,6 +5093,10 @@ def create_job(
     request: Request,
     idea: str = Form(...),
     provider: str = Form(...),
+    codex_tier: str = Form(""),
+    codex_model: str = Form(""),
+    fast_mode: str = Form(""),
+    task_kind: str = Form(""),
     db: Session = Depends(get_db),
 ):
     user = _current_user(request, db)
@@ -4660,6 +5120,17 @@ def create_job(
         return _redirect("/dashboard?error=Save+your+API+key+for+that+provider+first")
 
     job = _create_generation_job(db, user.id, provider, idea)
+    _persist_captain_job_route(
+        job.id,
+        _captain_route_for_task(
+            idea,
+            tier=codex_tier,
+            model_hint=codex_model,
+            fast_value=fast_mode,
+            task_kind=task_kind,
+            user_id=user.id,
+        ),
+    )
     _start_generation_worker(job.id)
     return _redirect_with_notice(
         "/console/chat",
@@ -4718,6 +5189,10 @@ def delete_job(job_id: int, request: Request, db: Session = Depends(get_db)):
             shutil.rmtree(run_dir, ignore_errors=True)
         except Exception:
             pass
+    try:
+        _captain_route_path(job.id).unlink(missing_ok=True)
+    except OSError:
+        pass
 
     return _redirect_with_notice(
         "/console/chat",

@@ -90,7 +90,7 @@ services:
       WEB_UI_LANGUAGE: ${WEB_UI_LANGUAGE:-zh}
       WEB_MODELLESS_MODE: ${WEB_MODELLESS_MODE:-0}
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8012/healthz', timeout=3).read()"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8012/readyz', timeout=3).read()"]
       interval: 10s
       timeout: 5s
       retries: 5

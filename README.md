@@ -382,3 +382,25 @@ See [DEPLOYMENT.md](DEPLOYMENT.md), [docs/DEPLOYMENT.zh-CN.md](docs/DEPLOYMENT.z
 - ⚖️ License: [MIT](LICENSE)
 - Development and automated checks: [Development guide](docs/DEVELOPMENT.md)
 - Workspace improvements: [Optimization notes (Chinese)](docs/IMPROVEMENTS.zh-CN.md)
+
+## Captain Fleet and Fast routing
+
+NovelClaw now has a Captain control plane for bounded, inspectable work. The dashboard lets you choose a Scout, Builder, Architect, or Expert Codex route and toggle Fast mode. The server converts that choice into a typed task assignment, stores a JSONL evidence ledger, and passes the selected route to the worker. The fleet page at `/console/fleet` shows profiles, reasoning budgets, and recent events.
+
+The PowerShell runner mirrors the same contract:
+
+```powershell
+.\scripts\captain-fleet.ps1 -Task "Review chapter continuity" -Level review -DryRun
+.\START_CAPTAIN.bat "Plan the next safe improvement"
+```
+
+Use `-RunCodex` only when the local Codex CLI should be launched. Child processes are bounded by the selected level and closed when the run finishes. Local service shutdown uses an ownership ledger and leaves reused or unknown processes alone by default. See [`docs/CAPTAIN_FLEET.md`](docs/CAPTAIN_FLEET.md) for the full workflow.
+
+## NovelClaw 2.1.0
+
+The 2.0 runtime contract gives deployments one stable identity. The protected
+`/api/v1/version` endpoint reports the release, API version, capabilities, and
+optional build commit. The fleet console now keeps searchable plan history,
+status filters, pagination, and an event timeline. Existing `/api/v1` clients
+remain compatible. See [`docs/V2_RUNTIME_CONTRACT.md`](docs/V2_RUNTIME_CONTRACT.md)
+and [`docs/V2_RELEASE_NOTES.zh-CN.md`](docs/V2_RELEASE_NOTES.zh-CN.md).

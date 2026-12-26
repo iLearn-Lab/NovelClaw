@@ -385,3 +385,20 @@ chapters/
 - ⚖️ 许可证: [MIT](LICENSE)
 - 开发与自动化验证：[开发指南](docs/DEVELOPMENT.md)
 - 本轮优化内容：[工作台优化说明](docs/IMPROVEMENTS.zh-CN.md)
+
+## 舰长舰队与 Fast 路由
+
+NovelClaw 现在提供可审计的舰长控制面板。网页工作台可以选择 Scout、Builder、Architect 或 Expert Codex，并按需打开 Fast。服务端会把选择转换成明确的任务分派，写入 JSONL 证据账本，再把路线传给实际 worker。访问 `/console/fleet` 可以查看 Codex 档位、推理预算和最近事件。
+
+PowerShell 入口与网页使用同一套路由契约：
+
+```powershell
+.\scripts\captain-fleet.ps1 -Task "审校第三章连续性" -Level review -DryRun
+.\START_CAPTAIN.bat "规划下一项安全改进"
+```
+
+只有显式传入 `-RunCodex` 才会启动本机 Codex CLI。子进程有等级时间预算，完成或超时后会被回收。本地服务停止流程使用所有权账本，复用中的进程和未知进程默认保留。完整说明见 [`docs/CAPTAIN_FLEET.md`](docs/CAPTAIN_FLEET.md)。
+
+## NovelClaw 2.1.0
+
+2.0 运行契约为部署提供统一身份。受保护的 `/api/v1/version` 会返回版本、API 版本、能力清单和可选构建提交。舰队控制台现在支持计划历史、状态筛选、分页和事件时间线。已有 `/api/v1` 客户端保持兼容。详细说明见 [`docs/V2_RUNTIME_CONTRACT.md`](docs/V2_RUNTIME_CONTRACT.md) 和 [`docs/V2_RELEASE_NOTES.zh-CN.md`](docs/V2_RELEASE_NOTES.zh-CN.md)。

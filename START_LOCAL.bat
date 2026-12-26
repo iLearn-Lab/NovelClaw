@@ -27,7 +27,6 @@ echo Auth Portal : http://127.0.0.1:8010/select-mode
 echo MultiAgent  : http://127.0.0.1:8011/dashboard
 echo NovelClaw   : http://127.0.0.1:8012/dashboard
 echo.
-pause
 exit /b 0
 
 :fail

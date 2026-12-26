@@ -1,5 +1,5 @@
 ﻿{% extends "base.html" %}
-{% block title %}{{ ui_text('对话工作台', 'Conversation Workspace') }} | WriteClaw{% endblock %}
+{% block title %}{{ ui_text('对话工作台', 'Conversation Workspace') }} | NovelClaw{% endblock %}
 {% block content %}
 {% set session_suffix = '?session_id=' ~ active_session.id if active_session else '' %}
 <section class="chat-console-layout chat-console-layout--focus"
@@ -10,15 +10,15 @@
   data-reply-pending="{{ 'true' if session_state.reply_pending else 'false' }}"
   data-label-you="{{ ui_text('你', 'You') }}"
   data-label-thinking="{{ ui_text('正在思考', 'Thinking') }}"
-  data-label-analysis-title="{{ ui_text('WriteClaw 分析', 'WriteClaw analysis') }}"
+  data-label-analysis-title="{{ ui_text('NovelClaw 分析', 'NovelClaw analysis') }}"
   data-label-next-questions="{{ ui_text('下一步问题', 'Next questions') }}"
   data-label-current-brief="{{ ui_text('当前简报', 'Current brief') }}"
   data-label-next-answers="{{ ui_text('建议补充', 'Suggested next answers') }}"
   data-label-readiness="{{ ui_text('准备度', 'Readiness') }}"
   data-label-no-conversation="{{ ui_text('还没有对话记录。', 'No conversation yet.') }}"
   data-label-empty-title="{{ ui_text('开始新会话', 'Start a new conversation') }}"
-  data-label-empty-body="{{ ui_text('输入目标后，WriteClaw 会在这里持续协作。', 'WriteClaw will keep working here after you send the goal.') }}"
-  data-label-continuing="{{ ui_text('WriteClaw 正在继续处理...', 'WriteClaw is continuing...') }}"
+  data-label-empty-body="{{ ui_text('输入目标后，NovelClaw 会在这里持续协作。', 'NovelClaw will keep working here after you send the goal.') }}"
+  data-label-continuing="{{ ui_text('NovelClaw 正在继续处理...', 'NovelClaw is continuing...') }}"
   data-label-run-started="{{ ui_text('正式写作已启动，正在切换到实时运行视图...', 'The writing run has started. Switching to live run view...') }}"
   {% endif %}>
   <div class="chat-stage chat-stage-full">
@@ -52,6 +52,50 @@
           {% endif %}
         </div>
       </header>
+
+      <section class="captain-control-card" data-captain-control data-server-tier="{{ captain_route.tier }}" data-server-fast="{{ '1' if captain_route.fast else '0' }}" data-server-route-active="{{ '1' if captain_route.plan_id else '0' }}" aria-labelledby="captain-control-title" aria-describedby="captain-route-summary">
+        <div class="captain-control-head">
+          <div class="captain-control-copy">
+            <div class="captain-kicker">{{ ui_text('舰长调度', 'Captain control') }}</div>
+            <h2 id="captain-control-title">{{ ui_text('把任务交给合适的 Codex', 'Route each mission to the right Codex') }}</h2>
+            <p>{{ ui_text('舰长会根据任务规模分派不同等级的 Codex。需要快速反馈时打开 Fast，复杂长篇任务则保留更多推理预算。', 'The Captain routes each mission to a Codex tier. Turn on Fast for quick feedback, or keep more reasoning budget for complex long-form work.') }}</p>
+          </div>
+          <div class="captain-status-pill" data-captain-status role="status" aria-live="polite">
+            <span class="captain-status-dot"></span>
+            <span>{{ ui_text('已分派 ' ~ captain_route.level, 'Assigned ' ~ captain_route.level) if captain_route.plan_id else ui_text('待命', 'Ready') }}</span>
+          </div>
+        </div>
+        <div class="captain-tier-grid" role="radiogroup" aria-label="{{ ui_text('Codex 等级', 'Codex tier') }}">
+          <button type="button" class="captain-tier-card {% if captain_route.tier == 'scout' %}is-selected{% endif %}" data-codex-tier="scout" data-codex-model="codex-mini" role="radio" tabindex="{{ '0' if captain_route.tier == 'scout' else '-1' }}" aria-checked="{{ 'true' if captain_route.tier == 'scout' else 'false' }}">
+            <span class="captain-tier-icon">01</span>
+            <span class="captain-tier-copy"><strong>{{ ui_text('侦察 · Fast', 'Scout · Fast') }}</strong><small>{{ ui_text('快速拆题、提纲和轻量修改', 'Quick briefs, outlines, and light edits') }}</small></span>
+            <span class="captain-tier-badge">{{ ui_text('秒回', 'Fast') }}</span>
+          </button>
+          <button type="button" class="captain-tier-card {% if captain_route.tier == 'builder' %}is-selected{% endif %}" data-codex-tier="builder" data-codex-model="codex" role="radio" tabindex="{{ '0' if captain_route.tier == 'builder' else '-1' }}" aria-checked="{{ 'true' if captain_route.tier == 'builder' else 'false' }}">
+            <span class="captain-tier-icon">02</span>
+            <span class="captain-tier-copy"><strong>{{ ui_text('建造 · Balanced', 'Builder · Balanced') }}</strong><small>{{ ui_text('章节写作、角色推进和常规重写', 'Chapters, character arcs, and regular rewrites') }}</small></span>
+            <span class="captain-tier-badge captain-tier-badge--balanced">{{ ui_text('默认', 'Default') }}</span>
+          </button>
+          <button type="button" class="captain-tier-card {% if captain_route.tier == 'architect' %}is-selected{% endif %}" data-codex-tier="architect" data-codex-model="codex-pro" role="radio" tabindex="{{ '0' if captain_route.tier == 'architect' else '-1' }}" aria-checked="{{ 'true' if captain_route.tier == 'architect' else 'false' }}">
+            <span class="captain-tier-icon">03</span>
+            <span class="captain-tier-copy"><strong>{{ ui_text('架构 · Deep', 'Architect · Deep') }}</strong><small>{{ ui_text('长篇规划、连续性审校和复杂重构', 'Long-form planning, continuity, and complex refactors') }}</small></span>
+            <span class="captain-tier-badge captain-tier-badge--deep">{{ ui_text('深思', 'Deep') }}</span>
+          </button>
+          <button type="button" class="captain-tier-card {% if captain_route.tier == 'expert' %}is-selected{% endif %}" data-codex-tier="expert" data-codex-model="codex-expert" role="radio" tabindex="{{ '0' if captain_route.tier == 'expert' else '-1' }}" aria-checked="{{ 'true' if captain_route.tier == 'expert' else 'false' }}">
+            <span class="captain-tier-icon">04</span>
+            <span class="captain-tier-copy"><strong>{{ ui_text('统筹 · Expert', 'Command · Expert') }}</strong><small>{{ ui_text('高风险审查、跨模块统筹和最终验收', 'High-risk review, cross-module coordination, and final verification') }}</small></span>
+            <span class="captain-tier-badge captain-tier-badge--expert">{{ ui_text('严审', 'Expert') }}</span>
+          </button>
+        </div>
+        <div class="captain-control-foot">
+          <label class="captain-fast-toggle">
+            <input type="checkbox" data-captain-fast {% if captain_route.fast %}checked{% endif %}>
+            <span class="captain-toggle-ui" aria-hidden="true"></span>
+            <span><strong>{{ ui_text('Fast 模式', 'Fast mode') }}</strong><small>{{ ui_text('优先速度，适合探索和即时改稿', 'Prioritize speed for exploration and instant edits') }}</small></span>
+          </label>
+          <div class="captain-route-summary" id="captain-route-summary" data-captain-route aria-live="polite">{{ ui_text('当前路线：' ~ captain_route.profile_label ~ ' · ' ~ ('Fast' if captain_route.fast else '标准'), 'Current route: ' ~ captain_route.profile_label ~ ' · ' ~ ('Fast' if captain_route.fast else 'Standard')) }}</div>
+        </div>
+      </section>
 
       <div class="chat-shell-grid chat-shell-grid--command">
         <aside class="chat-side-panel chat-side-panel--command">
@@ -182,10 +226,10 @@
                 {% for msg in messages %}
                   {% if msg.role == "assistant" %}
                   <div class="chat-row assistant">
-                    <div class="avatar-circle">WC</div>
+                    <div class="avatar-circle">NC</div>
                     <div class="assistant-panel">
                       <div class="assistant-section">
-                        <div class="assistant-title">{{ ui_text('WriteClaw 分析', 'WriteClaw analysis') }}</div>
+                        <div class="assistant-title">{{ ui_text('NovelClaw 分析', 'NovelClaw analysis') }}</div>
                         <div class="assistant-text">{{ msg.analysis }}</div>
                       </div>
                       {% if msg.questions %}
@@ -211,7 +255,7 @@
                 {% endfor %}
               {% else %}
               <div class="chat-row assistant">
-                <div class="avatar-circle">WC</div>
+                <div class="avatar-circle">NC</div>
                 <div class="assistant-panel">
                   <div class="assistant-section">
                     <div class="assistant-title">{{ ui_text('开始新会话', 'Start a new conversation') }}</div>
@@ -234,7 +278,10 @@
             {% if chat_session and chat_session.status == 'active' and not compose_new %}
             <form method="post" action="{{ app_path('/idea-copilot/' ~ chat_session.id ~ '/reply') }}" class="chat-input-form chat-input-form--floating" data-idea-reply-form>
               <div data-idea-status class="console-alert" hidden></div>
-              <textarea name="reply" rows="4" required placeholder="{{ ui_text('继续补充要求、修改方向，或者直接告诉 WriteClaw 下一步做什么。', 'Add details, change direction, or tell WriteClaw what to do next.') }}"></textarea>
+              <input type="hidden" name="codex_tier" data-captain-field="codex_tier" value="{{ captain_route.tier }}">
+              <input type="hidden" name="codex_model" data-captain-field="codex_model" value="{{ captain_route.model_hint or captain_route.model }}">
+              <input type="hidden" name="fast_mode" data-captain-field="fast_mode" value="{{ '1' if captain_route.fast else '0' }}">
+              <textarea name="reply" rows="4" required placeholder="{{ ui_text('继续补充要求、修改方向，或者直接告诉 NovelClaw 下一步做什么。', 'Add details, change direction, or tell NovelClaw what to do next.') }}"></textarea>
               <div class="chat-input-actions">
                 <button type="submit" class="primary-btn">{{ ui_text('发送', 'Send') }}</button>
                 <a href="{{ app_path('/console/chat') }}?new=1" class="ghost-btn">{{ ui_text('新建会话', 'New conversation') }}</a>
@@ -244,6 +291,9 @@
             <div class="chat-run-passive-note">{{ ui_text('运行中的提问、中途打断、章节续写都留在这一页完成。', 'Runtime questions, interrupts, and chapter continuation all stay on this page.') }}</div>
             {% else %}
             <form method="post" action="{{ app_path('/idea-copilot/start') }}" class="chat-input-form chat-input-form--floating" id="new-session-form">
+              <input type="hidden" name="codex_tier" data-captain-field="codex_tier" value="{{ captain_route.tier }}">
+              <input type="hidden" name="codex_model" data-captain-field="codex_model" value="{{ captain_route.model_hint or captain_route.model }}">
+              <input type="hidden" name="fast_mode" data-captain-field="fast_mode" value="{{ '1' if captain_route.fast else '0' }}">
               {% if modelless_mode %}
               <div class="empty-note">{{ modelless_notice }}</div>
               {% elif providers %}
@@ -326,7 +376,7 @@
 
       function appendPending() {
         if (feed.querySelector('[data-pending-row="1"]')) return;
-        feed.insertAdjacentHTML('beforeend', '<div class="chat-row assistant is-pending" data-pending-row="1"><div class="avatar-circle">WC</div><div class="assistant-panel"><div class="assistant-section"><div class="assistant-title">' + (root.dataset.labelAnalysisTitle || 'WriteClaw analysis') + '</div><div class="assistant-text typing-dots">' + (root.dataset.labelThinking || 'Thinking') + '</div></div></div></div>');
+        feed.insertAdjacentHTML('beforeend', '<div class="chat-row assistant is-pending" data-pending-row="1"><div class="avatar-circle">NC</div><div class="assistant-panel"><div class="assistant-section"><div class="assistant-title">' + (root.dataset.labelAnalysisTitle || 'NovelClaw analysis') + '</div><div class="assistant-text typing-dots">' + (root.dataset.labelThinking || 'Thinking') + '</div></div></div></div>');
         feed.scrollTop = feed.scrollHeight;
       }
 
@@ -353,7 +403,7 @@
               var latest = messages.length ? String(messages[messages.length - 1].role || '') : '';
               if (data.reply_pending || latest === 'user') {
                 appendPending();
-                setStatus('ok', root.dataset.labelContinuing || 'WriteClaw is continuing...');
+                setStatus('ok', root.dataset.labelContinuing || 'NovelClaw is continuing...');
                 return;
               }
               window.clearInterval(timer);
@@ -386,7 +436,7 @@
           .then(readPayload)
           .then(function (data) {
             if (!data || !data.ok) throw new Error((data && (data.error || data.detail)) || 'Submit failed');
-            setStatus('ok', root.dataset.labelContinuing || 'WriteClaw is continuing...');
+            setStatus('ok', root.dataset.labelContinuing || 'NovelClaw is continuing...');
             pollState();
           })
           .catch(function (error) {
@@ -398,7 +448,7 @@
       if (root.dataset.replyPending === 'true' || latestVisibleMessageIsUser()) {
         setBusy(true);
         appendPending();
-        setStatus('ok', root.dataset.labelContinuing || 'WriteClaw is continuing...');
+        setStatus('ok', root.dataset.labelContinuing || 'NovelClaw is continuing...');
         pollState();
       }
       return true;
@@ -478,5 +528,120 @@ async function saveBrief(sessionId) {
     if (status) { status.textContent = e.message || 'Error'; status.className = 'inline-status err'; }
   }
 }
+</script>
+
+<script>
+  (function () {
+    var root = document.querySelector('[data-captain-control]');
+    if (!root) return;
+    var tierButtons = Array.prototype.slice.call(root.querySelectorAll('[data-codex-tier]'));
+    var fastToggle = root.querySelector('[data-captain-fast]');
+    var routeSummary = root.querySelector('[data-captain-route]');
+    var status = root.querySelector('[data-captain-status]');
+    var storageKey = 'novelclaw.captain.route';
+    var isZh = String(document.documentElement.lang || '').toLowerCase().indexOf('zh') === 0;
+    var labels = {
+      scout: isZh ? '侦察 Codex' : 'Scout Codex',
+      builder: isZh ? '建造 Codex' : 'Builder Codex',
+      architect: isZh ? '架构 Codex' : 'Architect Codex',
+      expert: isZh ? '统筹 Codex' : 'Command Codex'
+    };
+
+    function readSaved() {
+      try {
+        var saved = JSON.parse(window.localStorage.getItem(storageKey) || '{}');
+        return saved && saved.tier ? saved : null;
+      } catch (_) { return null; }
+    }
+
+    function selectedButton(tier) {
+      return tierButtons.find(function (button) { return button.dataset.codexTier === tier; }) || tierButtons[0];
+    }
+
+    function setRoute(tier, fast, persist) {
+      var button = selectedButton(tier);
+      if (!button) return;
+      tierButtons.forEach(function (item) {
+        var selected = item === button;
+        item.classList.toggle('is-selected', selected);
+        item.setAttribute('aria-checked', selected ? 'true' : 'false');
+        item.tabIndex = selected ? 0 : -1;
+      });
+      if (fastToggle) fastToggle.checked = Boolean(fast);
+      var effectiveTier = button.dataset.codexTier || 'scout';
+      var suffix = fastToggle && fastToggle.checked ? ' · Fast' : ' · ' + (isZh ? '标准' : 'Standard');
+      if (routeSummary) routeSummary.textContent = (isZh ? '当前路线：' : 'Current route: ') + (labels[effectiveTier] || effectiveTier) + suffix;
+      if (status) {
+        var text = isZh ? '已选 ' + (labels[effectiveTier] || effectiveTier) : 'Selected ' + (labels[effectiveTier] || effectiveTier);
+        var statusText = status.querySelector('span:last-child');
+        if (statusText) statusText.textContent = text;
+      }
+      if (persist) {
+        try { window.localStorage.setItem(storageKey, JSON.stringify({ tier: effectiveTier, fast: Boolean(fastToggle && fastToggle.checked) })); } catch (_) {}
+      }
+    }
+
+    function applyHiddenFields(form) {
+      if (!form) return;
+      var button = root.querySelector('.captain-tier-card.is-selected') || tierButtons[0];
+      var fields = {
+        codex_tier: button ? button.dataset.codexTier || 'scout' : 'scout',
+        codex_model: button ? button.dataset.codexModel || '' : '',
+        fast_mode: fastToggle && fastToggle.checked ? '1' : '0'
+      };
+      Object.keys(fields).forEach(function (name) {
+        var input = form.querySelector('input[data-captain-field="' + name + '"]');
+        if (!input) {
+          input = document.createElement('input');
+          input.type = 'hidden';
+          input.name = name;
+          input.dataset.captainField = name;
+          form.appendChild(input);
+        }
+        input.value = fields[name];
+      });
+    }
+
+    function syncAllForms() {
+      Array.prototype.forEach.call(document.querySelectorAll('#new-session-form, [data-idea-reply-form]'), function (form) {
+        applyHiddenFields(form);
+      });
+    }
+
+    tierButtons.forEach(function (button, index) {
+      button.addEventListener('click', function () {
+        setRoute(button.dataset.codexTier, fastToggle && fastToggle.checked, true);
+        syncAllForms();
+      });
+      button.addEventListener('keydown', function (event) {
+        if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); button.click(); return; }
+        if (!['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        var nextIndex = index;
+        if (event.key === 'Home') nextIndex = 0;
+        else if (event.key === 'End') nextIndex = tierButtons.length - 1;
+        else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextIndex = (index - 1 + tierButtons.length) % tierButtons.length;
+        else nextIndex = (index + 1) % tierButtons.length;
+        var next = tierButtons[nextIndex];
+        if (next) { next.click(); next.focus(); }
+      });
+    });
+    if (fastToggle) fastToggle.addEventListener('change', function () {
+      var current = root.querySelector('.captain-tier-card.is-selected');
+      setRoute(current ? current.dataset.codexTier : 'scout', fastToggle.checked, true);
+      syncAllForms();
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('#new-session-form, [data-idea-reply-form]'), function (form) {
+      form.addEventListener('submit', function () { applyHiddenFields(form); });
+      applyHiddenFields(form);
+    });
+    var saved = readSaved();
+    var serverTier = root.dataset.serverTier || 'builder';
+    var serverFast = root.dataset.serverFast === '1';
+    var serverRouteActive = root.dataset.serverRouteActive === '1';
+    var hasSavedFast = saved && (saved.fast === true || saved.fast === 1 || saved.fast === '1' || saved.fast === 'true');
+    setRoute(serverRouteActive ? serverTier : (saved ? saved.tier : serverTier), serverRouteActive ? serverFast : (saved ? hasSavedFast : serverFast), false);
+    syncAllForms();
+  })();
 </script>
 {% endblock %}
